@@ -289,6 +289,13 @@ DATA DIVISION.
           05 WS-LOCAL-HOUR-X      PIC X(2).   *> For display
           05 EST-OFFSET           PIC S9(2) VALUE -5.
 
+       *> I/O abstraction variables
+       01 WS-IO-CONFIG.
+           *> Set this to 'F' to run your existing text file tests
+           *> Set this to 'I' to run interactively in the terminal
+           05 WS-RUN-MODE          PIC X VALUE 'F'.
+           05 WS-RAW-INPUT         PIC X(256).
+
 PROCEDURE DIVISION.
        PERFORM OPEN-FILES.
        PERFORM LOAD-ACCOUNTS.
@@ -305,6 +312,35 @@ PROCEDURE DIVISION.
 *> ---------------------------------------------------------
 *>               FILE HANDLING UTILITIES
 *> ---------------------------------------------------------
+
+FETCH-INPUT.
+    *> this paragraph allows user's to choose between running from an input text file
+    *> or interactivly in the terminal
+
+    MOVE SPACES TO WS-RAW-INPUT.
+
+    IF WS-RUN-MODE = 'F'
+        *> --- FILE MODE ---
+        READ INPUT-FILE
+            AT END
+                SET EOF TO TRUE
+            NOT AT END
+                MOVE FUNCTION TRIM(FILE-RECORD) TO WS-RAW-INPUT
+                *> Optional: Echo the file input to screen so you can track it
+                DISPLAY "   [FILE INPUT]: " FUNCTION TRIM(WS-RAW-INPUT)
+        END-READ
+    ELSE
+        *> --- INTERACTIVE MODE ---
+        *> Display a prompt arrow
+        DISPLAY ">> " WITH NO ADVANCING
+
+        ACCEPT WS-RAW-INPUT FROM CONSOLE
+
+        *> Handle a global kill-switch
+        IF FUNCTION UPPER-CASE(FUNCTION TRIM(WS-RAW-INPUT)) = "EXIT"
+            SET EOF TO TRUE
+        END-IF
+    END-IF.
 
 OPEN-FILES.
        *> this paragraph handles the opening of input and output files and checks for errors
@@ -422,46 +458,44 @@ MAIN-MENU-DISPLAY.
 
 PROCESS-INPUT-COMMANDS.
        *> The main command processor. It reads a line and decides which action to take.
-       READ INPUT-FILE
-           AT END
-               SET EOF TO TRUE
-           NOT AT END
-               MOVE FUNCTION TRIM(FILE-RECORD) TO USER-ACTION
+       PERFORM FETCH-INPUT
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO USER-ACTION
 
-               *> switch case
-               EVALUATE USER-ACTION
-                   WHEN "Create New Account"
-                       PERFORM CREATE-ACCOUNT-SECTION
-                   WHEN "Log In"
-                       PERFORM LOGIN-SECTION
-                   WHEN OTHER
-                       MOVE "Unrecognized command. Please type 'Log In' or 'Create New Account'."
-                           TO OUTPUT-LINE
-                       PERFORM WRITE-AND-DISPLAY
-               END-EVALUATE
-       END-READ.
+           *> switch case
+           EVALUATE USER-ACTION
+               WHEN "Create New Account"
+                   PERFORM CREATE-ACCOUNT-SECTION
+               WHEN "Log In"
+                   PERFORM LOGIN-SECTION
+               WHEN OTHER
+                   MOVE "Unrecognized command. Please type 'Log In' or 'Create New Account'."
+                       TO OUTPUT-LINE
+                   PERFORM WRITE-AND-DISPLAY
+           END-EVALUATE
+       END-IF.
 
 GET-USERNAME.
        *> reads the next line from the input file and store it as the username
        MOVE "Please enter your username:" TO OUTPUT-LINE.
        PERFORM WRITE-AND-DISPLAY.
-       READ INPUT-FILE
-           AT END
-               SET EOF TO TRUE
-           NOT AT END
-               MOVE FILE-RECORD TO USERNAME
-       END-READ.
+
+       PERFORM FETCH-INPUT
+
+       IF NOT EOF
+           MOVE WS-RAW-INPUT TO USERNAME
+       END-IF.
 
 GET-PASSWORD.
        *> reads the next line from the input file and store it as the password
        MOVE "Please enter your password:" TO OUTPUT-LINE.
        PERFORM WRITE-AND-DISPLAY.
-       READ INPUT-FILE
-           AT END
-               SET EOF TO TRUE
-           NOT AT END
-               MOVE FILE-RECORD TO PASSWORD
-       END-READ.
+
+       PERFORM FETCH-INPUT
+
+       IF NOT EOF
+           MOVE WS-RAW-INPUT TO PASSWORD
+       END-IF.
 
 CREATE-ACCOUNT-SECTION.
        *> handles the entire account creation workflow
@@ -685,12 +719,10 @@ POST-LOGIN-MENU.
            MOVE "Enter your choice:" TO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
 
-           READ INPUT-FILE
-               AT END SET EOF TO TRUE
-               NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO USER-ACTION
-           END-READ
+           PERFORM FETCH-INPUT
 
            IF NOT EOF
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO USER-ACTION
                EVALUATE USER-ACTION
                    WHEN "Create/Edit My Profile"
                        PERFORM CREATE-OR-EDIT-PROFILE
@@ -753,12 +785,10 @@ LEARN-A-SKILL-SUB-MENU.
            MOVE "Enter your choice:" TO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
 
-           READ INPUT-FILE
-               AT END SET EOF TO TRUE
-               NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO USER-ACTION
-           END-READ
+           PERFORM FETCH-INPUT
 
            IF NOT EOF
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO USER-ACTION
                EVALUATE USER-ACTION
                    WHEN "Resume Writing"
                    WHEN "Agile and Scrum Basics"
@@ -831,10 +861,15 @@ CREATE-OR-EDIT-PROFILE.
                        OR EOF
            MOVE "Enter Graduation Year (YYYY):" TO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
-           READ INPUT-FILE
-               AT END SET EOF TO TRUE
-               NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-GRAD-YEAR-STR
-           END-READ
+
+           PERFORM FETCH-INPUT
+           IF EOF
+               SET EOF TO TRUE
+           END-IF
+           IF NOT EOF
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-GRAD-YEAR-STR
+           END-IF
+
            IF NOT EOF AND WS-GRAD-YEAR-STR IS NUMERIC AND
              FUNCTION LENGTH(WS-GRAD-YEAR-STR) = 4
                MOVE WS-GRAD-YEAR-STR TO WS-GRAD-YEAR-NUM
@@ -851,13 +886,19 @@ CREATE-OR-EDIT-PROFILE.
            END-IF
        END-PERFORM
        IF EOF EXIT PARAGRAPH END-IF
+
        *> About Me (Optional)
        MOVE "Enter About Me (optional, max 200 chars, enter blank line to skip):" TO OUTPUT-LINE
        PERFORM WRITE-AND-DISPLAY
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-ABOUT
-       END-READ
+
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-ABOUT
+       END-IF
+
        IF EOF EXIT PARAGRAPH END-IF
 
        *> Experiences (Optional up to 3)
@@ -871,11 +912,13 @@ CREATE-OR-EDIT-PROFILE.
            PERFORM WRITE-AND-DISPLAY
 
            PERFORM UNTIL 1 = 2
-               READ INPUT-FILE
-                   AT END SET EOF TO TRUE
-                   NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-INPUT-LINE
-               END-READ
-               IF EOF EXIT PERFORM END-IF
+               PERFORM FETCH-INPUT
+               IF EOF
+                   SET EOF TO TRUE
+                   EXIT PERFORM
+               END-IF
+
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-INPUT-LINE
 
                IF FUNCTION TRIM(WS-INPUT-LINE) NOT = SPACE
                    EXIT PERFORM
@@ -910,10 +953,15 @@ CREATE-OR-EDIT-PROFILE.
 
            STRING "Experience #" WS-INDEX-TEXT " - Description (optional, max 100 chars, blank to skip):" INTO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
-           READ INPUT-FILE
-               AT END SET EOF TO TRUE
-               NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-EXP-DESC(WS-EXP-COUNT)
-           END-READ
+
+           PERFORM FETCH-INPUT
+           IF EOF
+               SET EOF TO TRUE
+           END-IF
+           IF NOT EOF
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-EXP-DESC(WS-EXP-COUNT)
+           END-IF
+
            IF EOF EXIT PERFORM END-IF
        END-PERFORM
        IF EOF EXIT PARAGRAPH END-IF
@@ -934,11 +982,13 @@ CREATE-OR-EDIT-PROFILE.
            PERFORM WRITE-AND-DISPLAY
 
            PERFORM UNTIL 1 = 2
-               READ INPUT-FILE
-                   AT END SET EOF TO TRUE
-                   NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-INPUT-LINE
-               END-READ
-               IF EOF EXIT PERFORM END-IF
+               PERFORM FETCH-INPUT
+               IF EOF
+                   SET EOF TO TRUE
+                   EXIT PERFORM
+               END-IF
+
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-INPUT-LINE
 
                IF FUNCTION TRIM(WS-INPUT-LINE) NOT = SPACE
                    EXIT PERFORM
@@ -1476,10 +1526,15 @@ FIND-SOMEONE-YOU-KNOW.
 
        MOVE "Enter Full Name (First Last):" TO OUTPUT-LINE
        PERFORM WRITE-AND-DISPLAY
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-SEARCH-FULL-NAME
-       END-READ
+
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-SEARCH-FULL-NAME
+       END-IF
+
        IF EOF EXIT PARAGRAPH END-IF
 
        IF FUNCTION TRIM(WS-SEARCH-FULL-NAME) = SPACE
@@ -1490,6 +1545,7 @@ FIND-SOMEONE-YOU-KNOW.
 
        OPEN INPUT PROFILES-FILE
        IF PROFILES-STATUS NOT = "00"
+           DISPLAY "DEBUG: File Status is " PROFILES-STATUS
            MOVE "No profiles found." TO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
            EXIT PARAGRAPH
@@ -1536,6 +1592,7 @@ FIND-SOMEONE-YOU-KNOW.
            MOVE "Tip: Make sure to enter the exact full name (First Last)." TO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
        END-IF.
+
 GET-PENDING-CONNECTION-REQUESTS.
     MOVE SPACES TO USER-ACTION
 
@@ -1591,55 +1648,63 @@ GET-PENDING-CONNECTION-REQUESTS.
        PERFORM WRITE-AND-DISPLAY
 
        *> check if user inputted 'Go Back'
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO USER-ACTION
-       END-READ
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO USER-ACTION
+       END-IF
+
        IF EOF EXIT PARAGRAPH END-IF
 
-        *> only proceed if the user DID NOT want to go back
-        IF FUNCTION TRIM(USER-ACTION) NOT = "Go Back"
-            *> the input is a username, so move it to the variable used by sub-paragraph
-            MOVE USER-ACTION TO WS-SELECTED-SENDER
-            PERFORM VERIFY-PENDING-REQUEST
+       *> only proceed if the user DID NOT want to go back
+       IF FUNCTION TRIM(USER-ACTION) NOT = "Go Back"
+           *> the input is a username, so move it to the variable used by sub-paragraph
+           MOVE USER-ACTION TO WS-SELECTED-SENDER
+           PERFORM VERIFY-PENDING-REQUEST
 
-            IF WS-REQUEST-EXISTS = 'N'
-                MOVE "No pending request found from that user." TO OUTPUT-LINE
-                PERFORM WRITE-AND-DISPLAY
-                MOVE SPACES TO OUTPUT-LINE
-                PERFORM WRITE-AND-DISPLAY
-            ELSE
-                *> Valid user selected, now get the secondary action (Accept/Reject).
-                MOVE SPACES TO OUTPUT-LINE
-                PERFORM WRITE-AND-DISPLAY
-                MOVE "Accept Connection Request" TO OUTPUT-LINE
-                PERFORM WRITE-AND-DISPLAY
-                MOVE "Reject Connection Request" TO OUTPUT-LINE
-                PERFORM WRITE-AND-DISPLAY
-                MOVE "Go Back" TO OUTPUT-LINE
-                PERFORM WRITE-AND-DISPLAY
-                MOVE "Enter your choice:" TO OUTPUT-LINE
-                PERFORM WRITE-AND-DISPLAY
+           IF WS-REQUEST-EXISTS = 'N'
+               MOVE "No pending request found from that user." TO OUTPUT-LINE
+               PERFORM WRITE-AND-DISPLAY
+               MOVE SPACES TO OUTPUT-LINE
+               PERFORM WRITE-AND-DISPLAY
+           ELSE
+               *> Valid user selected, now get the secondary action (Accept/Reject).
+               MOVE SPACES TO OUTPUT-LINE
+               PERFORM WRITE-AND-DISPLAY
+               MOVE "Accept Connection Request" TO OUTPUT-LINE
+               PERFORM WRITE-AND-DISPLAY
+               MOVE "Reject Connection Request" TO OUTPUT-LINE
+               PERFORM WRITE-AND-DISPLAY
+               MOVE "Go Back" TO OUTPUT-LINE
+               PERFORM WRITE-AND-DISPLAY
+               MOVE "Enter your choice:" TO OUTPUT-LINE
+               PERFORM WRITE-AND-DISPLAY
 
-                READ INPUT-FILE
-                    AT END SET EOF TO TRUE
-                    NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-REQUEST-ACTION
-                END-READ
-                IF EOF EXIT PERFORM END-IF
+               PERFORM FETCH-INPUT
+               IF EOF
+                   SET EOF TO TRUE
+               END-IF
+               IF NOT EOF
+                   MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-REQUEST-ACTION
+               END-IF
 
-                EVALUATE WS-REQUEST-ACTION
-                    WHEN "Accept Connection Request"
-                        PERFORM ACCEPT-CONNECTION-REQUEST
-                    WHEN "Reject Connection Request"
-                        PERFORM REJECT-CONNECTION-REQUEST
-                    WHEN "Go Back"
-                       CONTINUE
-                    WHEN OTHER
-                        MOVE "Invalid action." TO OUTPUT-LINE
-                        PERFORM WRITE-AND-DISPLAY
-                END-EVALUATE
-            END-IF
-        END-IF
+               IF EOF EXIT PERFORM END-IF
+
+               EVALUATE WS-REQUEST-ACTION
+                   WHEN "Accept Connection Request"
+                       PERFORM ACCEPT-CONNECTION-REQUEST
+                   WHEN "Reject Connection Request"
+                       PERFORM REJECT-CONNECTION-REQUEST
+                   WHEN "Go Back"
+                      CONTINUE
+                   WHEN OTHER
+                       MOVE "Invalid action." TO OUTPUT-LINE
+                       PERFORM WRITE-AND-DISPLAY
+               END-EVALUATE
+           END-IF
+       END-IF
     END-PERFORM.
 
     *> Reset the variable for safety after the loop is done.
@@ -1779,10 +1844,13 @@ DISPLAY-FOUND-PROFILE.
        PERFORM WRITE-AND-DISPLAY
 
        *> Get user's menu choice
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-CONN-MENU-CHOICE
-       END-READ
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-CONN-MENU-CHOICE
+       END-IF
 
        IF NOT EOF
            EVALUATE WS-CONN-MENU-CHOICE
@@ -1897,10 +1965,13 @@ MESSAGES-MENU.
            MOVE "Enter your choice:" TO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
 
-           READ INPUT-FILE
-               AT END SET EOF TO TRUE
-               NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO USER-ACTION
-           END-READ
+           PERFORM FETCH-INPUT
+           IF EOF
+               SET EOF TO TRUE
+           END-IF
+           IF NOT EOF
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO USER-ACTION
+           END-IF
 
            IF NOT EOF
                EVALUATE USER-ACTION
@@ -1943,10 +2014,15 @@ SEND-MESSAGE.
        PERFORM WRITE-AND-DISPLAY
        MOVE "Enter recipient's username (must be a connection):" TO OUTPUT-LINE
        PERFORM WRITE-AND-DISPLAY
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-MESSAGE-RECIPIENT
-       END-READ
+
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-MESSAGE-RECIPIENT
+       END-IF
+
        IF EOF EXIT PARAGRAPH END-IF
 
        PERFORM VALIDATE-RECIPIENT-CONNECTION
@@ -1958,10 +2034,15 @@ SEND-MESSAGE.
 
        MOVE "Enter your message (max 200 chars):" TO OUTPUT-LINE
        PERFORM WRITE-AND-DISPLAY
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-MESSAGE-CONTENT
-       END-READ
+
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-MESSAGE-CONTENT
+       END-IF
+
        IF EOF EXIT PARAGRAPH END-IF
 
        IF FUNCTION TRIM(WS-MESSAGE-CONTENT) = SPACE
@@ -2215,10 +2296,13 @@ JOB-MENU.
            MOVE "Enter your choice:" TO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
 
-           READ INPUT-FILE
-               AT END SET EOF TO TRUE
-               NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO USER-ACTION
-           END-READ
+           PERFORM FETCH-INPUT
+           IF EOF
+               SET EOF TO TRUE
+           END-IF
+           IF NOT EOF
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO USER-ACTION
+           END-IF
 
            IF NOT EOF
                EVALUATE USER-ACTION
@@ -2276,10 +2360,15 @@ CREATE-JOB-POSTING.
        *> Salary (Optional)
        MOVE "Enter Salary (blank to skip):" TO OUTPUT-LINE
        PERFORM WRITE-AND-DISPLAY
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-JOB-SALARY
-       END-READ
+
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-JOB-SALARY
+       END-IF
+
        IF EOF EXIT PARAGRAPH END-IF
 
        PERFORM SAVE-JOB-POSTING
@@ -2367,24 +2456,19 @@ SELECT-JOB-DETAILS.
        MOVE "Enter listing number to view details (or 'Back' to return):" TO OUTPUT-LINE
        PERFORM WRITE-AND-DISPLAY
 
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-INPUT-LINE
-       END-READ
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-INPUT-LINE
+       END-IF
 
        IF EOF EXIT PARAGRAPH END-IF
 
        IF FUNCTION UPPER-CASE(FUNCTION TRIM(WS-INPUT-LINE)) = "BACK"
            EXIT PARAGRAPH
        END-IF
-
-      *> Check if input is numeric
-      *> IF WS-INPUT-LINE IS NOT NUMERIC
-      *>     MOVE "Error: Invalid listing number. Please enter a number or 'Back'." TO OUTPUT-LINE
-      *>     PERFORM WRITE-AND-DISPLAY
-      *>     PERFORM SELECT-JOB-DETAILS
-      *>     EXIT PARAGRAPH
-      *> END-IF
 
        *> Convert to numeric and validate range
        MOVE WS-INPUT-LINE TO WS-SELECTED-JOB-INDEX
@@ -2495,10 +2579,13 @@ OFFER-JOB-ACTIONS.
        MOVE "Enter your choice:" TO OUTPUT-LINE
        PERFORM WRITE-AND-DISPLAY
 
-       READ INPUT-FILE
-           AT END SET EOF TO TRUE
-           NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-INPUT-LINE
-       END-READ
+       PERFORM FETCH-INPUT
+       IF EOF
+           SET EOF TO TRUE
+       END-IF
+       IF NOT EOF
+           MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-INPUT-LINE
+       END-IF
 
        IF EOF EXIT PARAGRAPH END-IF
 
@@ -2618,10 +2705,10 @@ GET-REQUIRED-FIELD.
            MOVE WS-PROMPT-TEXT TO OUTPUT-LINE
            PERFORM WRITE-AND-DISPLAY
 
-           READ INPUT-FILE
-               AT END SET EOF TO TRUE
-               NOT AT END MOVE FUNCTION TRIM(FILE-RECORD) TO WS-PROMPT-INPUT
-           END-READ
+           PERFORM FETCH-INPUT
+           IF NOT EOF
+               MOVE FUNCTION TRIM(WS-RAW-INPUT) TO WS-PROMPT-INPUT
+           END-IF
 
            IF FUNCTION TRIM(WS-PROMPT-INPUT) = SPACE AND NOT EOF
                *> Use the error text passed in by the caller
